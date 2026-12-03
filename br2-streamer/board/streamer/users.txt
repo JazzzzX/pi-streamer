@@ -1,3 +1,4 @@
 # name uid group gid password home shell groups comment
 streamer-web 500 streamer-web 500 * - /bin/false audio,video Streamer_status
 streamer-mpd 501 streamer-mpd 501 * - /bin/false audio Streamer_network_player
+streamer-spotify 502 streamer-spotify 502 * - /bin/false audio Streamer_Spotify_Soloist

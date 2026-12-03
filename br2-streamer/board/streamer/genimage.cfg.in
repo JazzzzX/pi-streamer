@@ -13,7 +13,9 @@ image data.ext4 {
 		label = "data"
 		use-mke2fs = true
 	}
-	size = 64M
+	# Pairings, SSH host keys, Spotify credentials, and Spotify Soloist (about 35 MB, downloaded
+	# by the Pi itself), with room to install a newer Soloist next to the old one.
+	size = 128M
 }
 
 image sdcard.img {

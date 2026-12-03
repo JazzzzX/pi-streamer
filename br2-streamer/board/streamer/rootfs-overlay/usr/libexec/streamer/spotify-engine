@@ -1,0 +1,18 @@
+#!/bin/sh
+# Which Spotify Connect player runs, chosen by streamer.txt (readable by root only):
+#   spotify_key=<Soloist API key>  -> Spotify Soloist, Spotify's own player (lossless with Premium Platinum)
+#   spotify_key= (empty)           -> librespot, the open-source player (up to 320 kbps; Spotify now
+#                                     blocks it for many accounts)
+# Usage: spotify-engine             print "soloist" or "librespot"
+#        spotify-engine soloist     exit 0 if Soloist is chosen, 1 if not (systemd ExecCondition)
+#        spotify-engine librespot   exit 0 if librespot is chosen, 1 if not
+#        spotify-engine key         print the key (for soloist-setup, which pipes it to Soloist)
+F=${STREAMER_TXT:-/boot/streamer.txt}
+key=$(sed -n 's/^spotify_key=//p' "$F" 2>/dev/null | head -n1 | tr -d '\r' | tr -d ' \t')
+if [ -n "$key" ]; then engine=soloist; else engine=librespot; fi
+case "${1:-}" in
+	'') echo "$engine" ;;
+	soloist|librespot) [ "$1" = "$engine" ] ;;
+	key) [ -n "$key" ] && printf '%s\n' "$key" ;;
+	*) echo "usage: spotify-engine [soloist|librespot|key]" >&2; exit 2 ;;
+esac

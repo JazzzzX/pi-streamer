@@ -1,0 +1,28 @@
+[Unit]
+Description=PulseAudio for Spotify Soloist (Streamer)
+After=sound.target
+PartOf=streamer-spotify.service
+StartLimitIntervalSec=0
+# spotify-engine reads /boot/streamer.txt: wait for /boot, or the check sees no key
+RequiresMountsFor=/boot
+
+[Service]
+# Only when streamer.txt has a spotify_key (Soloist); otherwise librespot plays Spotify directly.
+ExecCondition=+/usr/libexec/streamer/spotify-engine soloist
+User=streamer-spotify
+Group=streamer-spotify
+SupplementaryGroups=audio
+RuntimeDirectory=streamer-pulse
+RuntimeDirectoryMode=0700
+LimitRTPRIO=9
+LimitNICE=-11
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ExecStart=/usr/libexec/streamer/start-player pulse
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

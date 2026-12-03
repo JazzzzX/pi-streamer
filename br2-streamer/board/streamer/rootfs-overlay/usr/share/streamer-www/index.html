@@ -43,6 +43,14 @@
     <div class="row"><span class="k">Stream</span><span class="v" id="stream">–</span></div>
   </section>
   <section class="card">
+    <h2>Spotify</h2>
+    <div class="row"><span class="k">Player</span><span class="v" id="spplayer">–</span></div>
+    <div class="row"><span class="k">Track</span><span class="v" id="sptrack">–</span></div>
+    <div class="row"><span class="k">Stream</span><span class="v" id="spstream">–</span></div>
+    <div class="row"><span class="k">Normalisation</span><span class="v" id="spnorm">–</span></div>
+    <div class="row"><span class="k">Build</span><span class="v" id="spbuild">–</span></div>
+  </section>
+  <section class="card">
     <h2>Bluetooth</h2>
     <div class="row"><span class="k">Radio</span><span class="v" id="btad">–</span></div>
     <div class="row"><span class="k">Device</span><span class="v" id="btdev">–</span></div>
@@ -71,7 +79,7 @@
     <div id="svc"></div>
   </section>
 </main>
-<footer>Refreshes every 5 s while visible. Rates include protocol overhead and other traffic; they do not prove lossless audio. DAC format is not the source bit depth. System is read-only; pairings and Spotify credentials use a small writable data partition.</footer>
+<footer>Refreshes every 5 s while visible. Spotify Soloist's codec and bitrate are what Spotify's own player reports for the track (the bitrate is the file's average). Other rates include protocol overhead and other traffic; they do not prove lossless audio. DAC format is not the source bit depth. System is read-only; pairings and Spotify credentials use a small writable data partition.</footer>
 <script>
 const $ = id => document.getElementById(id);
 const pill = (t, c) => `<span class="pill ${c}">${t}</span>`;
@@ -91,6 +99,22 @@ function throttled(t) {
   return pill('OK', 'ok');
 }
 
+// Spotify Soloist: codec and bitrate from its own log. 16-bit/44.1 kHz audio needs at most 1,411 kbps,
+// so a FLAC file averaging more than that must be 24-bit.
+function spotifyStream(sp, html) {
+  if (!sp.codec) return '–';
+  const n = v => Number(v).toLocaleString();
+  let t, tag;
+  if (sp.codec === 'flac') {
+    t = `FLAC · ${n(sp.kbps ?? sp.nominal_kbps)} kbps${sp.kbps > 1411 ? ' · 24\u2011bit' : ''} · ${khz(sp.rate)}`;
+    tag = pill('lossless', 'ok');
+  } else {
+    t = `${sp.codec === 'vorbis' ? 'Ogg Vorbis' : sp.codec} · ${n(sp.nominal_kbps ?? sp.kbps)} kbps`;
+    tag = pill('lossy', 'warn');
+  }
+  return html ? `${esc(t)} ${tag}` : t;
+}
+
 function render(d) {
   $('host').textContent = d.host ? d.host.charAt(0).toUpperCase() + d.host.slice(1) : 'Streamer';
   $('meta').textContent = `up ${d.uptime} · updated ${new Date().toLocaleTimeString()}`;
@@ -104,10 +128,27 @@ function render(d) {
 
   let stream = '–';
   if (d.source === 'AirPlay') stream = `${kbps(d.airplay.wifi_kbps)} · ${d.airplay.estimate || ''}`;
-  else if (d.source === 'Spotify') stream = `Configured: up to 320 kbps · Wi-Fi RX ${kbps(d.airplay.wifi_kbps)}`;
+  else if (d.source === 'Spotify') stream = d.spotify.engine === 'soloist'
+    ? spotifyStream(d.spotify, false)
+    : `Configured: up to 320 kbps · Wi-Fi RX ${kbps(d.airplay.wifi_kbps)}`;
   else if (d.source === 'Bluetooth') stream = `${d.bluetooth.codec} · ${kbps(d.bluetooth.air_kbps)}`;
   else if (d.source === 'UPnP') stream = `Source ${mpdAudio(d.upnp.audio)} · ${kbps(d.upnp.kbps)}`;
   $('stream').textContent = stream;
+
+  const sp = d.spotify;
+  if (sp.engine === 'soloist') {
+    $('spplayer').innerHTML = `Spotify Soloist ${esc(sp.version)} ` + (d.source === 'Spotify' ? pill('playing', 'ok') : pill('ready', 'idle'));
+    $('sptrack').textContent = sp.title ? `${sp.title}${sp.artist ? ' — ' + sp.artist : ''}` : '–';
+    $('spstream').innerHTML = spotifyStream(sp, true);
+    const g = sp.gain;
+    $('spnorm').innerHTML = g === null ? '–' : g === 1 ? pill('no gain change', 'ok')
+      : `${(20 * Math.log10(g)).toFixed(1)} dB ` + pill('changes the audio', 'warn');
+    $('spbuild').innerHTML = sp.expires_days === null ? '–'
+      : `expires in ${sp.expires_days} days ` + (sp.expires_days > 14 ? pill('auto-renews', 'ok') : pill('renewal due', 'warn'));
+  } else {
+    $('spplayer').textContent = 'librespot · up to 320 kbps';
+    for (const id of ['sptrack', 'spstream', 'spnorm', 'spbuild']) $(id).textContent = '–';
+  }
 
   const bt = d.bluetooth;
   $('btad').innerHTML = bt.adapter ? `${bt.bus === 'usb' ? 'USB dongle' : 'Built-in'} <span class="k">${esc(bt.address)}</span>` : pill('off', 'idle');

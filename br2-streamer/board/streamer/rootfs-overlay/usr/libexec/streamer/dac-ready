@@ -1,4 +1,6 @@
 #!/bin/sh
 # Run by udev (99-streamer-dac.rules) when the JCally JM7MAX DAC is plugged in and ready.
-systemctl reset-failed shairport-sync.service librespot.service streamer-bluealsa-aplay.service streamer-mpd.service 2>/dev/null
-systemctl --no-block restart shairport-sync.service librespot.service streamer-bluealsa-aplay.service streamer-mpd.service
+# (Units whose ExecCondition rules them out, e.g. librespot when Soloist is chosen, just stay off.)
+U="shairport-sync.service librespot.service streamer-bluealsa-aplay.service streamer-mpd.service streamer-pulse.service streamer-spotify.service"
+systemctl reset-failed $U 2>/dev/null
+systemctl --no-block restart $U

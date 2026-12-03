@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a newer Spotify Soloist build every 6 hours (Streamer)
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

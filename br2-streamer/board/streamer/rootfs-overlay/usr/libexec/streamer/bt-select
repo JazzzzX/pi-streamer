@@ -90,7 +90,7 @@ A=/org/bluez/$want
 wait_usable "$want" || { echo "bt-select: $want is not ready in BlueZ"; exit 0; }
 sp() { busctl set-property org.bluez "$A" org.bluez.Adapter1 "$@" || echo "bt-select: failed to set $1"; }
 for i in 1 2 3 4 5; do busctl set-property org.bluez "$A" org.bluez.Adapter1 Powered b true 2>/dev/null && break; sleep 1; done
-sp Alias s Streamer
+sp Alias s "Streamer Bluetooth"
 sp Pairable b true
 sp Discoverable b true
 addr=$(busctl get-property org.bluez "$A" org.bluez.Adapter1 Address 2>/dev/null | tr -d '"s ')

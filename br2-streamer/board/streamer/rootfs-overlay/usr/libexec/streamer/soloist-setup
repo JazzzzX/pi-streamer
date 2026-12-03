@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run as root before Spotify Soloist starts (streamer.txt is readable by root only).
+# Gives Soloist the API key from streamer.txt on stdin (never on a command line), into a private
+# data directory in RAM. Soloist writes small files there every few seconds, so it is kept off the SD
+# card; only the device identity is kept on /data, so the Spotify app sees the same device after a
+# restart.
+set -u
+U=streamer-spotify
+D=${SOLOIST_DATA:-/run/streamer-spotify/data}
+KEEP=${SOLOIST_DIR:-/data/soloist}
+umask 077
+
+key=$(/usr/libexec/streamer/spotify-engine key) || { echo "soloist-setup: spotify_key is not set in streamer.txt"; exit 1; }
+bin=$(su -s /bin/sh "$U" -c '/usr/libexec/streamer/soloist-update --path')
+[ -x "$bin" ] || { echo "soloist-setup: Soloist is not installed yet"; exit 1; }
+
+rm -rf "$D"; mkdir -p "$D"
+[ -s "$KEEP/device_id" ] && cp "$KEEP/device_id" "$D/.device_id"
+chown -R "$U:$U" "$D"
+if ! printf '%s' "$key" | su -s /bin/sh "$U" -c "\"$bin\" setup-api-key --data-dir \"$D\"" >/dev/null 2>&1; then
+	echo "soloist-setup: Soloist did not accept the API key from streamer.txt"; exit 1
+fi
+if ! [ -s "$KEEP/device_id" ] && [ -s "$D/.device_id" ] && [ -d "$KEEP" ]; then
+	cp "$D/.device_id" "$KEEP/device_id" && chown "$U:$U" "$KEEP/device_id" && sync
+fi
+echo "soloist-setup: API key handed to Soloist"

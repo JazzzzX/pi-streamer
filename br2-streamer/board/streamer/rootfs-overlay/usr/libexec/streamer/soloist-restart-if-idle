@@ -1,0 +1,21 @@
+#!/bin/sh
+# After soloist-update installed a newer Soloist build: restart Soloist on it, unless it is playing
+# right now (then the next check, 6 hours later, tries again). start-player records which build it
+# started (Spotify's identifier for the download, kept next to the program as remote-id).
+CARD=${CARD:-JM7MAX}
+systemctl is-active -q streamer-spotify.service || exit 0
+bin=$(su -s /bin/sh streamer-spotify -c '/usr/libexec/streamer/soloist-update --path')
+installed=$(cat "${bin%/*}/remote-id" 2>/dev/null)
+started=$(cat /run/streamer-spotify/started-build 2>/dev/null)
+[ -n "$installed" ] && [ "$installed" != "$started" ] || exit 0
+S=/proc/asound/$CARD/pcm0p/sub0/status
+if grep -q 'state: RUNNING' "$S" 2>/dev/null; then
+	opid=$(sed -n 's/^owner_pid *: *//p' "$S")
+	tg=$(sed -n 's/^Tgid:[[:space:]]*//p' "/proc/$opid/status" 2>/dev/null)
+	if [ "$(cat "/proc/${tg:-$opid}/comm" 2>/dev/null)" = pulseaudio ]; then
+		echo "soloist-restart-if-idle: Spotify is playing; switching to the new Soloist build later"
+		exit 0
+	fi
+fi
+echo "soloist-restart-if-idle: restarting Spotify Soloist on the new build"
+systemctl restart streamer-spotify.service

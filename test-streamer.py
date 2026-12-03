@@ -457,7 +457,8 @@ class StreamerTests(unittest.TestCase):
             p = sh(script, '0', '0')
             self.assertEqual(p.returncode, 0)
             self.assertFalse((d / 'saved.txt').exists(), 'debug=0 must write nothing')
-            settings.write_text('ssid=HomeNet\npsk=TopSecret123\nssh_password=AlsoSecret456\ndebug=1\n')
+            settings.write_text('ssid=HomeNet\npsk=TopSecret123\nssh_password=AlsoSecret456\n'
+                                'spotify_key=spak_SpotifySecret789\ndebug=1\n')
             p = sh(script, '0', '0')
             self.assertEqual(p.returncode, 0, p.stderr)
             saved = (d / 'saved.txt').read_text(errors='replace')
@@ -466,6 +467,8 @@ class StreamerTests(unittest.TestCase):
             self.assertIn('ssh_password=<hidden>', saved)
             self.assertNotIn('TopSecret123', saved)
             self.assertNotIn('AlsoSecret456', saved)
+            self.assertIn('spotify_key=<hidden>', saved)
+            self.assertNotIn('SpotifySecret789', saved)
 
     def test_boot_configuration(self):
         cmdline = (BOARD / 'cmdline.txt').read_text().split()
@@ -486,7 +489,7 @@ class StreamerTests(unittest.TestCase):
         self.assertIn('with-avahi', librespot)                        # one mDNS responder only (Avahi)
         self.assertNotIn('with-libmdns', librespot)
         settings = (BOARD / 'streamer.txt').read_text()
-        for key in ['ssid=', 'psk=', 'country=IN', 'bluetooth=auto', 'ssh_password=', 'debug=0']:
+        for key in ['ssid=', 'psk=', 'country=IN', 'bluetooth=auto', 'spotify_key=\n', 'ssh_password=', 'debug=0']:
             self.assertIn('\n' + key, settings)
 
     def test_units(self):
@@ -505,7 +508,8 @@ class StreamerTests(unittest.TestCase):
         self.assertIn('After=streamer-data.service', bt)
         data = (UNITS / 'streamer-data.service').read_text()
         self.assertIn('RequiresMountsFor=/data', data)
-        self.assertIn('/data/bluetooth /data/librespot', data)
+        self.assertIn('/data/bluetooth /data/librespot /data/soloist', data)
+        self.assertIn('chown streamer-spotify:streamer-spotify /data/soloist', data)
         web = (UNITS / 'streamer-status.service').read_text()
         for key in ['User=streamer-web', 'ProtectSystem=strict', 'NoNewPrivileges=yes', 'RuntimeDirectory=streamer-web']:
             self.assertIn(key, web)
@@ -517,8 +521,11 @@ class StreamerTests(unittest.TestCase):
         rules = (OVERLAY / 'etc/udev/rules.d/99-streamer-dac.rules').read_text()
         self.assertIn('ENV{ID_VENDOR_ID}=="06cb", ENV{ID_MODEL_ID}=="1595"', rules)
         ready = (LIBEXEC / 'dac-ready').read_text()
-        for unit in ['shairport-sync.service', 'librespot.service', 'streamer-bluealsa-aplay.service', 'streamer-mpd.service']:
-            self.assertEqual(ready.count(unit), 2, unit)               # reset-failed and restart
+        for unit in ['shairport-sync.service', 'librespot.service', 'streamer-bluealsa-aplay.service', 'streamer-mpd.service',
+                     'streamer-pulse.service', 'streamer-spotify.service']:
+            self.assertEqual(ready.count(unit), 1, unit)               # in the list that is reset and restarted
+        self.assertIn('systemctl reset-failed $U', ready)
+        self.assertIn('systemctl --no-block restart $U', ready)
 
     def test_network_player(self):
         """UPnP/DLNA: MPD plays on the DAC, upmpdcli is the part phones see. Neither runs as root."""
@@ -534,7 +541,7 @@ class StreamerTests(unittest.TestCase):
             self.assertIn(key, upnp)
         conf = dict(l.split(' = ', 1) for l in (OVERLAY / 'etc/streamer-upnp.conf').read_text().splitlines()
                     if l and not l.startswith('#'))
-        self.assertEqual((conf['friendlyname'], conf['avfriendlyname']), ('Streamer', 'Streamer'))
+        self.assertEqual((conf['friendlyname'], conf['avfriendlyname']), ('Streamer UPnP', 'Streamer UPnP'))
         self.assertEqual((conf['upnpav'], conf['openhome']), ('1', '0'))   # one device on the network, not two
         self.assertEqual((conf['mpdhost'], conf['mpdport']), ('127.0.0.1', '6600'))
         self.assertEqual(conf['cachedir'], '/run/streamer-upnp')        # the root filesystem is read-only
@@ -557,7 +564,11 @@ class StreamerTests(unittest.TestCase):
         self.assertIn('streamer-mpd streamer-upnp', status)
         html = (OVERLAY / 'usr/share/streamer-www/index.html').read_text()
         self.assertIn("d.source === 'UPnP'", html)
-        self.assertNotIn('ossless', html.replace('do not prove lossless audio', ''))   # the page claims nothing
+        # The page claims lossless only where Spotify's own player reports a FLAC stream
+        rest = html.replace('do not prove lossless audio', '').replace("pill('lossless', 'ok')", '')
+        self.assertNotIn('ossless', rest)
+        self.assertEqual(html.count("pill('lossless', 'ok')"), 1)
+        self.assertLess(html.index("sp.codec === 'flac'"), html.index("pill('lossless', 'ok')"))
 
     def test_status_page_makes_no_lossless_claims(self):
         status = (OVERLAY / 'usr/share/streamer-www/cgi-bin/status').read_text()
@@ -569,6 +580,233 @@ class StreamerTests(unittest.TestCase):
         self.assertIn('fetching', html)
         self.assertEqual(html, (BASE / 'status-page/index.html').read_text(), 'overlay copy is stale')
         self.assertEqual(status, (BASE / 'status-page/cgi-bin/status').read_text(), 'overlay copy is stale')
+
+    # ---- Spotify Soloist
+    SOLOIST_LOG = (
+        '17:12:05.243 I [f:262       ] soloist 1.4.0.6 build 1795435324 (20261123) (gcedbef4d51) (linux/aarch64)\033[0m\n'
+        '17:12:05.243 I [f:128       ] client expires in 89 days\033[0m\n'
+        '17:12:05.281 I [f:468       ] ready, device_name=Streamer device_id=00000000-0000-0000-0000-000000000000\033[0m\n'
+        '17:12:05.281 I [f:481       ] waiting for login \u2014 connect to "Streamer" from your Spotify app\033[0m\n'
+        '17:14:12.781 I [f:423       ]         normalization: track\033[0m\n'
+        '17:14:12.967 I [f:134       ] FileStreamer file average bitrate: 160000\033[0m\n'
+        '17:14:16.184 I [f:388       ] vorbis_info.bitrate_nominal: 160000\033[0m\n'
+        '17:14:16.185 I [f:347       ]     codec: vorbis\033[0m\n'
+        '17:14:16.185 I [f:348       ]     bitrate: 160000 bits/s\033[0m\n'
+        '17:14:16.185 I [f:349       ]     sample rate: 44100 Hz\033[0m\n'
+        '17:14:16.186 I [f:112       ] Timeline attacher(0x1) pushing new gain automation points to mixer:\033[0m\n'
+        '17:14:16.186 I [f:120       ]     point offset=0ms, alignment=begin, value=1\033[0m\n'
+        '17:14:16.187 E [f:74        ] \033[1;31mPipewire initialization failed!!\033[0m\n'
+        '17:14:16.195 I [f:87        ] Using PulseAudio\033[0m\n'
+        '17:14:25.859 I [f:82        ] playing spotify:track:AAAA "Song One" by "Artist A" [0:09 / 4:46]\033[0m\n'
+        '17:14:35.859 I [f:82        ] playing spotify:track:AAAA "Song One" by "Artist A" [0:19 / 4:46]\033[0m\n'
+        '17:14:36.000 I [f:1123      ] FileStreamer bandwidth sample: 2066.159606 kBps\033[0m\n'
+        '17:18:15.106 I [f:134       ] FileStreamer file average bitrate: 1526257\033[0m\n'
+        '17:18:15.154 I [f:82        ] playing spotify:track:BBBB "Title (From "A Film")" by "Artist B" [0:00 / 3:30]\033[0m\n'
+        '17:18:15.225 I [f:347       ]     codec: flac\033[0m\n'
+        '17:18:15.225 I [f:348       ]     bitrate: 1400000 bits/s\033[0m\n'
+        '17:18:15.225 I [f:349       ]     sample rate: 44100 Hz\033[0m\n'
+        '17:18:15.226 W [f:819       ] \033[1;33mFound zero sized file in storage\033[0m\n'
+        '17:22:40.901 E [f:222       ] \033[1;31mUnable to write bytes to disk cache. Fallbacking to streaming mode.\033[0m\n'
+        '17:22:45.900 E [f:124       ] \033[1;31mStorage error: realm: 0, file: ab, error: 28, OS error: 0, count: 2, path /x/\033[0m\n'
+        '17:24:45.900 E [f:124       ] \033[1;31mStorage error: realm: 0, file: cd, error: 28, OS error: 0, count: 2, path /x/\033[0m\n'
+        'not a soloist log line\n')
+
+    def test_spotify_engine_follows_streamer_txt(self):
+        engine = str(LIBEXEC / 'spotify-engine')
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / 'streamer.txt'
+            env = dict(os.environ, STREAMER_TXT=str(f))
+            for text, want, key in [('ssid=x\nspotify_key=\n', 'librespot', None),
+                                    ('ssid=x\n', 'librespot', None),
+                                    ('spotify_key=spak_abc123\r\n', 'soloist', 'spak_abc123'),
+                                    ('spotify_key= spak_abc123 \n', 'soloist', 'spak_abc123')]:
+                with self.subTest(text=text):
+                    f.write_text(text)
+                    self.assertEqual(subprocess.run([engine], env=env, capture_output=True, text=True).stdout, want + '\n')
+                    self.assertEqual(subprocess.run([engine, want], env=env).returncode, 0)
+                    other = 'soloist' if want == 'librespot' else 'librespot'
+                    self.assertEqual(subprocess.run([engine, other], env=env).returncode, 1)
+                    k = subprocess.run([engine, 'key'], env=env, capture_output=True, text=True)
+                    self.assertEqual(k.stdout.strip() or None, key)
+
+    def test_soloist_log_keeps_stream_details_and_little_else(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / 'now'
+            p = subprocess.run([str(LIBEXEC / 'soloist-log')], input=self.SOLOIST_LOG, capture_output=True, text=True,
+                               env=dict(os.environ, SOLOIST_STATE=str(state)))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            now = dict(l.split('=', 1) for l in state.read_text().splitlines())
+            self.assertEqual(now, {'version': '1.4.0.6', 'expires_days': '89', 'codec': 'flac', 'kbps': '1526',
+                                   'nominal_kbps': '1400', 'rate': '44100', 'normalization': 'track', 'gain': '1',
+                                   'title': 'Title (From "A Film")', 'artist': 'Artist B'})
+            out = p.stdout.splitlines()
+            for wanted in ['soloist 1.4.0.6 build 1795435324 (20261123) (gcedbef4d51) (linux/aarch64)',
+                           'client expires in 89 days', 'error: Pipewire initialization failed!!', 'Using PulseAudio',
+                           'playing "Song One" by "Artist A"', 'stream: vorbis, 160 kbps file average, 160 kbps nominal, 44100 Hz',
+                           'playing "Title (From "A Film")" by "Artist B"',
+                           'stream: flac, 1526 kbps file average, 1400 kbps nominal, 44100 Hz',
+                           'warning: Found zero sized file in storage', 'not a soloist log line']:
+                self.assertIn(wanted, out)
+            self.assertEqual(sum('Song One' in l for l in out), 1)       # once per track, not every 10 s
+            self.assertEqual(out.count('cache full; streaming without caching (harmless)'), 1)
+            self.assertFalse(any('Storage error' in l or 'disk cache' in l for l in out))
+            self.assertFalse(any('bandwidth sample' in l or '\033' in l for l in out))
+
+    FAKE_CURL = (
+        '#!/bin/sh\n'
+        'echo "$*" >> "$FAKE_DIR/curl.log"\n'
+        'out=""; hdr=""; head=0\n'
+        'while [ $# -gt 0 ]; do\n'
+        '\tcase "$1" in -o) out=$2; shift ;; --dump-header) hdr=$2; shift ;; --head) head=1 ;; esac; shift\n'
+        'done\n'
+        '[ "${FAKE_CURL_FAIL:-0}" = 1 ] && exit 22\n'
+        'if [ $head = 1 ]; then printf \'HTTP/2 200\\r\\netag: "%s"\\r\\n\\r\\n\' "$FAKE_ETAG"; exit 0; fi\n'
+        'cp "$FAKE_TGZ" "$out"; [ -n "$hdr" ] && printf \'HTTP/2 200\\r\\netag: "%s"\\r\\n\' "$FAKE_ETAG" > "$hdr"; exit 0\n')
+    FAKE_DATE = (
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '\t-d) python3 -c \'import sys,datetime; print(int(datetime.datetime.strptime(sys.argv[1], "%Y-%m-%d")'
+        '.replace(tzinfo=datetime.timezone.utc).timestamp()))\' "$2" ;;\n'
+        '\t+%s) echo "${FAKE_NOW:-$(python3 -c \'import time; print(int(time.time()))\')}" ;;\n'
+        '\t*) exec /bin/date "$@" ;;\n'
+        'esac\n')
+
+    def _soloist_fakes(self, d, version='soloist 1.4.0.6 build 1 (20261123) (gx) (linux/aarch64)'):
+        """A fake Soloist archive, a fake curl that serves it, and a date that knows -d (as busybox does)."""
+        d = Path(d); pkg = d / 'pkg'; pkg.mkdir(); mock = d / 'bin'; mock.mkdir()
+        (pkg / 'soloist').write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{version}"\n')
+        (pkg / 'soloist').chmod(0o755)
+        (pkg / 'THIRD_PARTY_LICENSES.txt').write_text('licenses\n')
+        subprocess.run(['tar', '-czf', str(d / 'soloist.tar.gz'), '-C', str(pkg), 'soloist', 'THIRD_PARTY_LICENSES.txt'],
+                       check=True)
+        (mock / 'curl').write_text(self.FAKE_CURL)
+        (mock / 'date').write_text(self.FAKE_DATE)
+        for f in mock.iterdir():
+            f.chmod(0o755)
+        inst = d / 'data'; inst.mkdir()
+        env = dict(os.environ, PATH=f'{mock}:{os.environ["PATH"]}', FAKE_DIR=str(d), FAKE_TGZ=str(d / 'soloist.tar.gz'),
+                   FAKE_ETAG='build-1', SOLOIST_DIR=str(inst), SOLOIST_TMP=str(d / 'tmp'))
+        return inst, env
+
+    def _curl_calls(self, d):
+        log = Path(d) / 'curl.log'
+        return log.read_text().splitlines() if log.exists() else []
+
+    def test_soloist_update_installs_checks_and_renews(self):
+        update = str(LIBEXEC / 'soloist-update')
+        with tempfile.TemporaryDirectory() as d:
+            inst, env = self._soloist_fakes(d)
+            p = subprocess.run([update, '--if-missing'], env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn('installed soloist 1.4.0.6', p.stdout)
+            self.assertTrue(os.access(inst / 'soloist', os.X_OK))
+            self.assertEqual((inst / 'remote-id').read_text().strip(), '"build-1"')
+            self.assertTrue((inst / 'THIRD_PARTY_LICENSES.txt').exists())
+            self.assertFalse((Path(d) / 'tmp').exists(), 'download left behind in RAM')
+            self.assertEqual(len(self._curl_calls(d)), 1)
+            subprocess.run([update, '--if-missing'], env=env, check=True, capture_output=True)
+            self.assertEqual(len(self._curl_calls(d)), 1, 'a working copy must not be downloaded again')
+            self.assertEqual(subprocess.run([update, '--path'], env=env, capture_output=True, text=True).stdout.strip(),
+                             str(inst / 'soloist'))
+            built = 1795392000   # 2026-11-23 00:00 UTC, the fake build's date
+            young = dict(env, FAKE_NOW=str(built + 10 * 86400))
+            subprocess.run([update, '--check'], env=young, check=True, capture_output=True)
+            self.assertEqual(len(self._curl_calls(d)), 1, '10 days old: nothing to do, no network')
+            old = dict(env, FAKE_NOW=str(built + 40 * 86400))
+            p = subprocess.run([update, '--check'], env=old, capture_output=True, text=True)
+            self.assertIn('Spotify has no newer one yet', p.stdout)
+            self.assertIn('--head', self._curl_calls(d)[-1])
+            p = subprocess.run([update, '--check'], env=dict(old, FAKE_ETAG='build-2'), capture_output=True, text=True)
+            self.assertIn('offers a newer one', p.stdout)
+            self.assertEqual((inst / 'remote-id').read_text().strip(), '"build-2"')
+            p = subprocess.run([update, '--check'], env=dict(env, FAKE_NOW=str(built - 86400)), capture_output=True, text=True)
+            self.assertIn('clock unknown', p.stdout)                    # no network time yet: do nothing
+            for call in self._curl_calls(d):
+                self.assertIn('--proto =https --proto-redir =https', call)
+        text = (LIBEXEC / 'soloist-update').read_text()
+        self.assertNotIn('--insecure', text)
+        self.assertNotRegex(text, r'curl\b[^\n]*\s-k\b')
+        self.assertIn('https://soloist-builds.spotifycdn.com/soloist_release_arm64.tar.gz', text)
+
+    def test_soloist_update_rejects_bad_downloads_and_keeps_the_old_copy(self):
+        update = str(LIBEXEC / 'soloist-update')
+        with tempfile.TemporaryDirectory() as d:
+            inst, env = self._soloist_fakes(d, version='soloist 1.4.0.6 build 1 (20261123) (gx) (linux/x86_64)')
+            p = subprocess.run([update, '--force'], env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn('does not contain a Soloist program for this Pi', p.stdout)
+            self.assertFalse((inst / 'soloist').exists())
+            (inst / 'soloist').write_text('#!/bin/sh\necho "soloist 1.0 build 1 (20261101) (g) (linux/aarch64)"\n')
+            (inst / 'soloist').chmod(0o755)
+            junk = Path(d) / 'junk.tar.gz'
+            junk.write_text('<html>not found</html>')
+            p = subprocess.run([update, '--force'], env=dict(env, FAKE_TGZ=str(junk)), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn('not a readable archive', p.stdout)
+            p = subprocess.run([update, '--force'], env=dict(env, FAKE_CURL_FAIL='1'), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn('download failed', p.stdout)
+            self.assertIn('soloist 1.0 build 1', (inst / 'soloist').read_text(), 'the working copy must survive')
+            self.assertFalse((Path(d) / 'tmp').exists())
+
+    def test_soloist_units_and_settings(self):
+        sp = (UNITS / 'streamer-spotify.service').read_text()
+        for key in ['ExecCondition=+/usr/libexec/streamer/spotify-engine soloist', 'User=streamer-spotify',
+                    'SupplementaryGroups=audio', 'RuntimeDirectory=streamer-spotify',
+                    'ExecStartPre=/usr/libexec/streamer/soloist-update --if-missing',
+                    'ExecStartPre=+/usr/libexec/streamer/soloist-setup', 'ExecStart=/usr/libexec/streamer/start-player soloist',
+                    'BindsTo=streamer-pulse.service', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
+                    'ReadWritePaths=-/data/soloist -/var/cache/soloist', 'Restart=always', 'WantedBy=multi-user.target']:
+            self.assertIn(key, sp)
+        self.assertLess(sp.index('soloist-update --if-missing'), sp.index('soloist-setup'))
+        pa = (UNITS / 'streamer-pulse.service').read_text()
+        for key in ['ExecCondition=+/usr/libexec/streamer/spotify-engine soloist', 'User=streamer-spotify',
+                    'RuntimeDirectory=streamer-pulse', 'RuntimeDirectoryMode=0700', 'PartOf=streamer-spotify.service',
+                    'ExecStart=/usr/libexec/streamer/start-player pulse', 'ProtectSystem=strict']:
+            self.assertIn(key, pa)
+        self.assertIn('ExecCondition=/usr/libexec/streamer/spotify-engine librespot', (UNITS / 'librespot.service').read_text())
+        for unit in ['streamer-pulse', 'streamer-spotify', 'streamer-spotify-update', 'librespot']:
+            self.assertIn('RequiresMountsFor=/boot', (UNITS / f'{unit}.service').read_text(), unit)   # seen in QEMU: no key otherwise
+        self.assertIn('Options=size=128m,mode=0700,uid=502,gid=502', (UNITS / 'var-cache-soloist.mount').read_text())
+        upd = (UNITS / 'streamer-spotify-update.service').read_text()
+        for key in ['User=streamer-spotify', 'ExecStart=/usr/libexec/streamer/soloist-update --check',
+                    'ExecStartPost=+/usr/libexec/streamer/soloist-restart-if-idle']:
+            self.assertIn(key, upd)
+        self.assertIn('OnUnitActiveSec=6h', (UNITS / 'streamer-spotify-update.timer').read_text())
+        self.assertIn('streamer-spotify 502 streamer-spotify 502 * - /bin/false audio ', (BOARD / 'users.txt').read_text())
+        default_pa = (OVERLAY / 'etc/streamer-pulse/default.pa').read_text()
+        for key in ['device=hw:CARD=JM7MAX', 'format=s32le', 'control="@MIXER@"', 'socket=/run/streamer-pulse/native',
+                    'auth-anonymous=1', 'module-suspend-on-idle timeout=1']:
+            self.assertIn(key, default_pa)
+        daemon = (OVERLAY / 'etc/streamer-pulse/daemon.conf').read_text()
+        for key in ['avoid-resampling = yes', 'flat-volumes = yes', 'default-sample-format = s32le']:
+            self.assertIn(key, daemon)
+        self.assertIn('autospawn = no', (OVERLAY / 'etc/streamer-pulse/client.conf').read_text())
+        setup = (LIBEXEC / 'soloist-setup').read_text()
+        self.assertIn('printf \'%s\' "$key" | su -s /bin/sh "$U" -c "\\"$bin\\" setup-api-key', setup)  # key on stdin only
+        start = (LIBEXEC / 'start-player').read_text()
+        self.assertNotIn('--api-key', setup + start)
+        self.assertIn('--cache-dir /var/cache/soloist --cache-size 100 --verbose', start)
+        self.assertIn('--device-name "Streamer Spotify"', start)
+        self.assertIn('--name "Streamer Spotify"', start)
+        self.assertIn('name = "Streamer AirPlay";', (OVERLAY / 'etc/shairport-sync.conf').read_text())
+        self.assertIn('Name = Streamer Bluetooth', (OVERLAY / 'etc/bluetooth/main.conf').read_text())
+        self.assertIn('sp Alias s "Streamer Bluetooth"', (LIBEXEC / 'bt-select').read_text())
+        self.assertIn('/usr/libexec/streamer/soloist-update --force', start)   # exit code 10: build expired
+        self.assertIn('/run/streamer-spotify/started-build', start)
+        self.assertIn('/run/streamer-spotify/started-build', (LIBEXEC / 'soloist-restart-if-idle').read_text())
+        gen = (BOARD / 'genimage.cfg.in').read_text()
+        self.assertIn('size = 128M', gen[gen.index('image data.ext4'):gen.index('image sdcard.img')])
+        config = (BASE / 'br2-streamer/configs/streamer_zero2w_defconfig').read_text()
+        for setting in ['BR2_PACKAGE_PULSEAUDIO=y', 'BR2_PACKAGE_LIBCURL_CURL=y']:
+            self.assertIn(setting, config)
+        self.assertNotIn('BR2_PACKAGE_PULSEAUDIO_DAEMON=y', config)
+        post = (BOARD / 'post-build.sh').read_text()
+        self.assertIn('streamer-pulse streamer-spotify; do', post)
+        self.assertIn('streamer-spotify-update.timer', post)
+        status = (OVERLAY / 'usr/share/streamer-www/cgi-bin/status').read_text()
+        self.assertIn('librespot|pulseaudio) src=Spotify ;;', status)
+        self.assertIn('/run/streamer-spotify/now', status)
 
 
 if __name__ == '__main__':

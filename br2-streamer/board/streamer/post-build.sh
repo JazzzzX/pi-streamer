@@ -5,6 +5,7 @@ T="${TARGET_DIR}"
 
 # Executable scripts and view-only web files
 chmod 0755 "$T"/usr/libexec/streamer/* "$T"/usr/share/streamer-www/cgi-bin/status
+chmod 0644 "$T"/etc/streamer-pulse/*
 chmod 0644 "$T"/usr/share/streamer-www/index.html
 
 # Nothing secret is built in: no SSH host keys and no login keys. Host keys are created on the
@@ -44,7 +45,7 @@ rm -f "$T/etc/systemd/system/bt-discoverable.service" "$W/bt-discoverable.servic
 #  /etc/systemd/system-preset/10-streamer.preset.)
 for u in streamer-wifi nqptp shairport-sync librespot bt-agent bt-select \
 	streamer-bluealsa streamer-bluealsa-aplay streamer-status streamer-data streamer-debug-log \
-	streamer-ssh-setup streamer-mpd; do
+	streamer-ssh-setup streamer-mpd streamer-pulse streamer-spotify; do
 	ln -sf "../$u.service" "$W/$u.service"
 done
 for u in systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-sync \
@@ -54,6 +55,12 @@ for u in systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-s
 		[ -e "$T/$d/$u.service" ] && f="/$d/$u.service" && break
 	done
 	if [ -n "$f" ]; then ln -sf "$f" "$W/$u.service"; else echo "post-build: WARNING unit $u.service not found" >&2; fi
+done
+mkdir -p "$T/etc/systemd/system/timers.target.wants"
+ln -sf ../streamer-spotify-update.timer "$T/etc/systemd/system/timers.target.wants/streamer-spotify-update.timer"
+# PulseAudio is only for Spotify Soloist, started by streamer-pulse.service; no per-user instances
+for u in pulseaudio.service pulseaudio.socket; do
+	[ -e "$T/usr/lib/systemd/user/$u" ] && mkdir -p "$T/etc/systemd/user" && ln -sf /dev/null "$T/etc/systemd/user/$u"
 done
 # networkd needs network-online for shairport/librespot ordering
 if [ -e "$T/usr/lib/systemd/system/systemd-networkd-wait-online.service" ]; then

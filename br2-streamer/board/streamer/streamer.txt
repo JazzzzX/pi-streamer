@@ -13,6 +13,13 @@ country=IN
 #   off     = no Bluetooth
 bluetooth=auto
 
+# Spotify. Empty = the open-source player (up to 320 kbps; Spotify now blocks it
+# for many accounts). With a key = Spotify Soloist, Spotify's own player: lossless
+# with Premium Platinum. Get a key (Premium needed) at
+# https://developer.spotify.com/dashboard/soloist and paste it here, e.g.
+# spotify_key=spak_...   Streamer then downloads Soloist from Spotify itself.
+spotify_key=
+
 # SSH login for troubleshooting. Empty = SSH off. Set a password of 8 or more
 # characters to allow:  ssh root@streamer.local
 ssh_password=

@@ -1,0 +1,68 @@
+#!/bin/sh
+# Reads Spotify Soloist's verbose log on stdin.
+# - Writes what Soloist reports about the current stream (codec, bitrate, sample rate, volume
+#   normalisation, track) to $STATE as key=value lines, for the status page.
+# - Passes only useful lines on to the journal: warnings, errors, start-up, login, one line per track
+#   and per stream format. (The full log is about 150 lines a minute, too much for a RAM journal.)
+STATE=${SOLOIST_STATE:-/run/streamer-spotify/now}
+exec awk -v state="$STATE" '
+function save(   t) {
+	t = state ".tmp"
+	printf "version=%s\nexpires_days=%s\ncodec=%s\nkbps=%s\nnominal_kbps=%s\nrate=%s\nnormalization=%s\ngain=%s\ntitle=%s\nartist=%s\n",
+		version, expires, codec, kbps, nominal, rate, norm, gain, title, artist > t
+	close(t)
+	system("mv -f \"" t "\" \"" state "\"")
+}
+function say(s) { print s; fflush() }
+BEGIN { save() }
+{
+	line = $0
+	gsub(/\033\[[0-9;]*m/, "", line)
+	# "17:18:15.225 I [f:347    ]     codec: flac": level, then the message after the first "]"
+	if (match(line, /^[0-9:.]+ [A-Z] \[[^]]*\]/)) {
+		split(line, w, " "); level = w[2]
+		msg = substr(line, RSTART + RLENGTH); sub(/^ +/, "", msg)
+	} else { say(line); next }   # not in Soloist log format: pass on
+
+	# The RAM cache (128 MB) fills after a few lossless tracks; Soloist then streams without caching.
+	# Harmless, so say it once instead of on every track.
+	if (msg ~ /Unable to write bytes to disk cache|^Storage error: .*error: (28|38),/) {
+		if (!cache_full) { say("cache full; streaming without caching (harmless)"); cache_full = 1 }
+		next
+	}
+	if (level == "W" || level == "E") { say((level == "E" ? "error: " : "warning: ") msg); next }
+
+	if (msg ~ /^soloist [0-9.]+ build /) { split(msg, v, " "); version = v[2]; say(msg); save(); next }
+	if (msg ~ /^client expires in [0-9]+ days/) { split(msg, v, " "); expires = v[4]; say(msg); save(); next }
+	if (msg ~ /^ready, device_name=|^waiting for login|^Restoring session|^No session to restore|[Ll]ogged in|[Ll]ogin (failed|succeeded)|^Using PulseAudio/) { say(msg); next }
+
+	if (msg ~ /^normalization: /) { norm = substr(msg, 16); next }
+	if (msg ~ /pushing new gain automation points/) { want_gain = 1; next }
+	if (want_gain && msg ~ /^point offset=0ms/) {
+		want_gain = 0; g = msg; sub(/.*value=/, "", g)
+		if (g != gain) { gain = g; save() }
+		next
+	}
+	if (msg ~ /^FileStreamer file average bitrate: [0-9]+/) { split(msg, v, ": "); pend_kbps = int(v[2] / 1000 + 0.5); next }
+	if (msg ~ /^codec: /) { pend_codec = substr(msg, 8); want_fmt = 1; next }
+	if (want_fmt && msg ~ /^bitrate: [0-9]+ bits\/s/) { split(msg, v, " "); pend_nominal = int(v[2] / 1000 + 0.5); next }
+	if (want_fmt && msg ~ /^sample rate: [0-9]+/) {
+		want_fmt = 0; split(msg, v, " ")
+		codec = pend_codec; nominal = pend_nominal; rate = v[3]; kbps = pend_kbps
+		say("stream: " codec ", " (kbps != "" ? kbps " kbps file average, " : "") nominal " kbps nominal, " rate " Hz")
+		save(); next
+	}
+	# playing spotify:track:ID "Title" by "Artist" [0:09 / 4:46]   (every 10 s while playing)
+	if (msg ~ /^playing spotify:/) {
+		uri = msg; sub(/^playing /, "", uri); sub(/ .*/, "", uri)
+		if (uri != cur_uri) {
+			cur_uri = uri; t = msg; sub(/^playing [^ ]+ "/, "", t); sub(/" \[[0-9:]+ \/ [0-9:]+\]$/, "", t)
+			n = split(t, parts, "\" by \"")
+			if (n >= 2) { artist = parts[n]; title = substr(t, 1, length(t) - length(artist) - 6) }
+			else { title = t; artist = "" }
+			say("playing \"" title "\" by \"" artist "\"")
+			save()
+		}
+		next
+	}
+}'

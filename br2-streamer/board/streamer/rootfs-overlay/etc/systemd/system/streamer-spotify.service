@@ -1,0 +1,33 @@
+[Unit]
+Description=Spotify Soloist - Spotify Connect receiver (Streamer)
+Wants=network-online.target time-sync.target streamer-data.service avahi-daemon.service var-cache-soloist.mount
+After=network-online.target time-sync.target sound.target streamer-data.service avahi-daemon.service var-cache-soloist.mount streamer-pulse.service
+BindsTo=streamer-pulse.service
+StartLimitIntervalSec=0
+# spotify-engine reads /boot/streamer.txt: wait for /boot, or the check sees no key
+RequiresMountsFor=/boot
+
+[Service]
+# Only when streamer.txt has a spotify_key; otherwise librespot.service plays Spotify.
+ExecCondition=+/usr/libexec/streamer/spotify-engine soloist
+User=streamer-spotify
+Group=streamer-spotify
+SupplementaryGroups=audio
+RuntimeDirectory=streamer-spotify
+RuntimeDirectoryMode=0755
+# First start: download Soloist from Spotify onto /data (it may not be built into the image).
+ExecStartPre=/usr/libexec/streamer/soloist-update --if-missing
+# As root: hand the API key from streamer.txt to Soloist.
+ExecStartPre=+/usr/libexec/streamer/soloist-setup
+ExecStart=/usr/libexec/streamer/start-player soloist
+TimeoutStartSec=15min
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/data/soloist -/var/cache/soloist
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

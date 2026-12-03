@@ -22,7 +22,7 @@ case "$1" in
     else
       set -- --mixer softvol
     fi
-    exec /usr/bin/librespot --name Streamer --device-type speaker --bitrate 320 \
+    exec /usr/bin/librespot --name "Streamer Spotify" --device-type speaker --bitrate 320 \
       --backend alsa --device hw:CARD=JM7MAX "$@" \
       --cache "$cache" --disable-audio-cache
     ;;
@@ -45,6 +45,39 @@ case "$1" in
         /etc/streamer-mpd.conf > /run/streamer-mpd/mpd.conf
     fi
     exec /usr/bin/mpd --systemd /run/streamer-mpd/mpd.conf
+    ;;
+  pulse)
+    # Sound server for Spotify Soloist only (Soloist plays through PulseAudio or PipeWire).
+    # The phone's volume moves the DAC's own volume control ("flat volumes"), and PulseAudio lets go
+    # of the DAC 1 s after Spotify pauses, so the other players can use it.
+    R=/run/streamer-pulse
+    mkdir -p "$R/home/.config/pulse"
+    cp /etc/streamer-pulse/daemon.conf "$R/home/.config/pulse/daemon.conf"
+    # Without a usable DAC volume control, "control=" names none, so PulseAudio uses software volume.
+    sed "s/@MIXER@/${mixer:-none}/" /etc/streamer-pulse/default.pa > "$R/default.pa"
+    export HOME="$R/home"
+    exec /usr/bin/pulseaudio -n --file="$R/default.pa" --daemonize=no --use-pid-file=no \
+      --disallow-exit --exit-idle-time=-1 --log-target=stderr --log-level=notice
+    ;;
+  soloist)
+    # Spotify Soloist, Spotify's own Spotify Connect player. Its verbose log goes through
+    # soloist-log, which keeps the stream details for the status page and passes on the useful lines.
+    bin=$(/usr/libexec/streamer/soloist-update --path)
+    export HOME=/run/streamer-spotify PULSE_SERVER=unix:/run/streamer-pulse/native \
+      PULSE_CLIENTCONFIG=/etc/streamer-pulse/client.conf
+    rc_file=/run/streamer-spotify/exit-code
+    rm -f "$rc_file"
+    # Which build is running, for soloist-restart-if-idle after soloist-update installs a newer one
+    cat "${bin%/*}/remote-id" > /run/streamer-spotify/started-build 2>/dev/null
+    { "$bin" --device-name "Streamer Spotify" --data-dir /run/streamer-spotify/data \
+        --cache-dir /var/cache/soloist --cache-size 100 --verbose 2>&1; echo $? > "$rc_file"; } |
+      /usr/libexec/streamer/soloist-log
+    rc=$(cat "$rc_file" 2>/dev/null) || rc=1
+    if [ "$rc" = 10 ]; then
+      echo "This Soloist build has expired (Spotify builds work for 90 days); fetching a newer one"
+      /usr/libexec/streamer/soloist-update --force
+    fi
+    exit "${rc:-1}"
     ;;
   *) exit 2 ;;
 esac

@@ -1,0 +1,102 @@
+#!/bin/sh
+# Fetch Spotify Soloist (Spotify's own Spotify Connect player) and keep it current.
+# Spotify does not allow passing its files on, so the image does not contain Soloist: each Streamer
+# downloads its own copy straight from Spotify, over HTTPS with the certificate checked, onto /data.
+# A Soloist build stops working 90 days after Spotify built it, so newer builds are fetched in time.
+#   soloist-update --if-missing   download only if no working copy is installed (service start)
+#   soloist-update --force        download now (the installed build has expired)
+#   soloist-update --check        download if the installed build is 30 or more days old and Spotify
+#                                 offers a different one (timer, every 6 hours)
+#   soloist-update --path         print the path of the installed program
+# Runs as the streamer-spotify user. Exit 0 = a working copy is installed, 1 = not.
+set -u
+URL=${SOLOIST_URL:-https://soloist-builds.spotifycdn.com/soloist_release_arm64.tar.gz}
+DIR=${SOLOIST_DIR:-/data/soloist}
+TMP=${SOLOIST_TMP:-${RUNTIME_DIRECTORY:-/tmp}/download}
+RENEW_DAYS=${SOLOIST_RENEW_DAYS:-30}
+log() { echo "soloist-update: $*"; }
+
+# /data unavailable (no partition, or read-only): keep the program in RAM until power-off.
+if ! { [ -d "$DIR" ] && [ -w "$DIR" ]; }; then
+	DIR=${SOLOIST_RAM_DIR:-/run/streamer-spotify/bin}; mkdir -p "$DIR" 2>/dev/null
+fi
+BIN=$DIR/soloist
+
+works() { "$1" --version 2>/dev/null | grep -q 'linux/aarch64'; }
+version() { "$BIN" --version 2>/dev/null | head -n1; }
+
+curl_opts() { # HTTPS only, also after redirects; certificate checked against the system CA list
+	printf '%s\n' --fail --silent --show-error --location --proto =https --proto-redir =https \
+		--connect-timeout 20 --retry 3 --retry-delay 5
+}
+
+# The server's identifier for the build it offers (ETag, else Last-Modified)
+remote_id() {
+	# shellcheck disable=SC2046
+	curl $(curl_opts) --max-time 60 --head "$URL" 2>/dev/null | tr -d '\r' |
+		awk -F': ' 'tolower($1)=="etag"{e=$2} tolower($1)=="last-modified"{m=$2} END{ if (e!="") print e; else if (m!="") print m }'
+}
+
+fetch() {
+	rm -rf "$TMP"; mkdir -p "$TMP" || { log "cannot create $TMP"; return 1; }
+	log "downloading $URL"
+	# shellcheck disable=SC2046
+	if ! curl $(curl_opts) --max-time 900 --dump-header "$TMP/headers" -o "$TMP/soloist.tar.gz" "$URL"; then
+		log "download failed; will try again later"; rm -rf "$TMP"; return 1
+	fi
+	if ! gunzip -t "$TMP/soloist.tar.gz" 2>/dev/null || ! gunzip -c "$TMP/soloist.tar.gz" | tar -x -C "$TMP" -f -; then
+		log "the download is not a readable archive"; rm -rf "$TMP"; return 1
+	fi
+	rm -f "$TMP/soloist.tar.gz"
+	chmod 0755 "$TMP/soloist" 2>/dev/null
+	if ! [ -f "$TMP/soloist" ] || ! works "$TMP/soloist"; then
+		log "the download does not contain a Soloist program for this Pi (64-bit ARM Linux)"; rm -rf "$TMP"; return 1
+	fi
+	# Install: write a new file and rename it over the old one, so a power cut never leaves half a
+	# program. If there is no room for two copies, remove the old one first.
+	need=$(( $(wc -c < "$TMP/soloist") / 1024 + 1024 ))
+	free=$(df -k "$DIR" 2>/dev/null | awk 'NR==2 { print $4 }')
+	[ "${free:-0}" -ge "$need" ] || rm -f "$BIN"
+	if ! { cp "$TMP/soloist" "$DIR/soloist.new" && sync && mv -f "$DIR/soloist.new" "$BIN"; }; then
+		rm -f "$DIR/soloist.new"; log "could not install into $DIR"; rm -rf "$TMP"; return 1
+	fi
+	for f in THIRD_PARTY_LICENSES.txt CHANGELOG.md; do
+		[ -f "$TMP/$f" ] && cp "$TMP/$f" "$DIR/$f"
+	done
+	tr -d '\r' < "$TMP/headers" |
+		awk -F': ' 'tolower($1)=="etag"{e=$2} tolower($1)=="last-modified"{m=$2} END{ if (e!="") print e; else if (m!="") print m }' \
+		> "$DIR/remote-id"
+	sync; rm -rf "$TMP"
+	log "installed $(version)"
+}
+
+# Days since the installed build was made, from "soloist X build N (YYYYMMDD) ..."; empty if unknown
+age_days() {
+	d=$(version | sed -n 's/.*(\([0-9]\{8\}\)).*/\1/p')
+	[ -n "$d" ] || return 0
+	built=$(date -d "$(echo "$d" | sed 's/\(....\)\(..\)\(..\)/\1-\2-\3/')" +%s 2>/dev/null) || return 0
+	now=$(date +%s)
+	[ "$now" -ge "$built" ] || return 0   # clock not set yet (no network time): unknown
+	echo $(( (now - built) / 86400 ))
+}
+
+case "${1:-}" in
+	--path) echo "$BIN" ;;
+	--if-missing)
+		if [ -x "$BIN" ] && works "$BIN"; then exit 0; fi
+		rm -f "$BIN"; fetch ;;
+	--force) fetch ;;
+	--check)
+		if ! { [ -x "$BIN" ] && works "$BIN"; }; then fetch; exit; fi
+		age=$(age_days)
+		if [ -z "$age" ]; then log "build date or clock unknown; checking later"; exit 0; fi
+		if [ "$age" -lt "$RENEW_DAYS" ]; then exit 0; fi
+		id=$(remote_id)
+		if [ -z "$id" ]; then log "could not reach Spotify's download server; trying again later"; exit 0; fi
+		if [ "$id" = "$(cat "$DIR/remote-id" 2>/dev/null)" ]; then
+			log "installed build is $age days old; Spotify has no newer one yet"; exit 0
+		fi
+		log "installed build is $age days old and Spotify offers a newer one"
+		fetch ;;
+	*) echo "usage: soloist-update --if-missing|--force|--check|--path" >&2; exit 2 ;;
+esac

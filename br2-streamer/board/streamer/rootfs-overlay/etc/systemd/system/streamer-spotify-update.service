@@ -1,0 +1,21 @@
+[Unit]
+Description=Fetch a newer Spotify Soloist build before the installed one expires (Streamer)
+Wants=network-online.target
+After=network-online.target time-sync.target streamer-data.service
+# spotify-engine reads /boot/streamer.txt: wait for /boot, or the check sees no key
+RequiresMountsFor=/boot
+
+[Service]
+Type=oneshot
+ExecCondition=+/usr/libexec/streamer/spotify-engine soloist
+User=streamer-spotify
+Group=streamer-spotify
+RuntimeDirectory=streamer-spotify-update
+ExecStart=/usr/libexec/streamer/soloist-update --check
+# As root: restart Soloist on the new build, but only while nothing is playing from it.
+ExecStartPost=+/usr/libexec/streamer/soloist-restart-if-idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/data/soloist
+ProtectHome=yes
+PrivateTmp=yes

@@ -1,0 +1,9 @@
+[Unit]
+Description=RAM cache for Spotify Soloist, at most 128 MB (Streamer)
+
+[Mount]
+What=tmpfs
+Where=/var/cache/soloist
+Type=tmpfs
+# When it is full, Soloist streams without caching (it logs "Fallbacking to streaming mode").
+Options=size=128m,mode=0700,uid=502,gid=502,nosuid,nodev

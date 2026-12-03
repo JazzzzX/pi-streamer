@@ -91,7 +91,7 @@ EOF_MIX
 	fi
 fi
 case "$owner" in
-	shairport-sync) src=AirPlay ;; librespot) src=Spotify ;; bluealsa-aplay) src=Bluetooth ;;
+	shairport-sync) src=AirPlay ;; librespot|pulseaudio) src=Spotify ;; bluealsa-aplay) src=Bluetooth ;;
 	mpd) src=UPnP ;;
 	'') src=Idle ;; *) src=$owner ;;
 esac
@@ -108,6 +108,20 @@ if [ "$src" = UPnP ]; then
 	done <<EOF_MPD
 $(printf 'status\nclose\n' | nc -w 2 127.0.0.1 6600 2>/dev/null)
 EOF_MPD
+fi
+
+# ---- Spotify: which player, and for Spotify Soloist what it reports about the stream (soloist-log)
+sp_engine=librespot; sp_version=""; sp_expires=""; sp_codec=""; sp_kbps=""; sp_nominal=""; sp_rate=""
+sp_norm=""; sp_gain=""; sp_title=""; sp_artist=""
+if [ -r /run/streamer-spotify/now ]; then
+	sp_engine=soloist
+	while IFS='=' read -r k v; do
+		case "$k" in
+			version) sp_version=$v ;; expires_days) sp_expires=$v ;; codec) sp_codec=$v ;;
+			kbps) sp_kbps=$v ;; nominal_kbps) sp_nominal=$v ;; rate) sp_rate=$v ;;
+			normalization) sp_norm=$v ;; gain) sp_gain=$v ;; title) sp_title=$v ;; artist) sp_artist=$v ;;
+		esac
+	done < /run/streamer-spotify/now
 fi
 
 # ---- Bluetooth stream (bluealsa): prefer the running one
@@ -175,6 +189,10 @@ sval host "$host"; printf ','; sval uptime "$uptime"; printf ','; sval source "$
 kv dac; printf '{'; bval present $dac_present; printf ','; sval state "$dac_state"; printf ','; nval rate "$dac_rate"; printf ','
 	sval format "$dac_fmt"; printf ','; sval mixer "$mixer"; printf ','; nval volume "$vol"; printf ','; nval volume_db "$voldb"; printf '},'
 kv airplay; printf '{'; nval wifi_kbps "$wl_kbps"; printf ','; sval estimate "$ap_note"; printf '},'
+kv spotify; printf '{'; sval engine "$sp_engine"; printf ','; sval version "$sp_version"; printf ','
+	nval expires_days "$sp_expires"; printf ','; sval codec "$sp_codec"; printf ','; nval kbps "$sp_kbps"; printf ','
+	nval nominal_kbps "$sp_nominal"; printf ','; nval rate "$sp_rate"; printf ','; sval normalization "$sp_norm"; printf ','
+	nval gain "$sp_gain"; printf ','; sval title "$sp_title"; printf ','; sval artist "$sp_artist"; printf '},'
 kv upnp; printf '{'; sval state "$np_state"; printf ','; sval audio "$np_audio"; printf ','; nval kbps "$np_kbps"; printf '},'
 kv bluetooth; printf '{'; sval adapter "$bt_hci"; printf ','; sval bus "$bt_bus"; printf ','; sval address "$bt_addr"; printf ','
 	sval device "$bt_dev"; printf ','; sval codec "$bt_codec"; printf ','; sval format "$bt_fmt"; printf ','; nval sampling "$bt_sr"; printf ','
@@ -185,7 +203,7 @@ kv system; printf '{'; nval cpu_pct "$cpu"; printf ','; sval load "$l1 $l2 $l3";
 	nval mem_total_mb "$mt"; printf ','; nval temp_c "$temp"; printf ','; sval throttled "$thr"; printf ','; bval read_only $ro; printf '},'
 kv services; printf '{'
 systemctl show -p Id -p LoadState -p ActiveState \
-	nqptp shairport-sync raspotify librespot bluetooth bluealsa bluealsa-aplay \
+	nqptp shairport-sync raspotify librespot streamer-spotify streamer-pulse bluetooth bluealsa bluealsa-aplay \
 	streamer-bluealsa streamer-bluealsa-aplay bt-agent bt-select streamer-mpd streamer-upnp \
 	streamer-wifi streamer-status sshd 2>/dev/null |
 	awk -F= '/^Id=/{id=$2} /^LoadState=/{ls=$2} /^ActiveState=/{ if (ls!="not-found" && ls!="masked") { printf "%s\"%s\":\"%s\"", sep, id, $2; sep="," } }'

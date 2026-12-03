@@ -1,12 +1,13 @@
 [Unit]
 Description=Create Streamer directories on the writable /data partition
 RequiresMountsFor=/data
-Before=bluetooth.service librespot.service
+Before=bluetooth.service librespot.service streamer-spotify.service streamer-spotify-update.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/mkdir -p /data/bluetooth /data/librespot
-ExecStart=/bin/chmod 0700 /data/bluetooth /data/librespot
+ExecStart=/bin/mkdir -p /data/bluetooth /data/librespot /data/soloist
+ExecStart=/bin/chmod 0700 /data/bluetooth /data/librespot /data/soloist
+ExecStart=/bin/chown streamer-spotify:streamer-spotify /data/soloist
 RemainAfterExit=yes
 
 [Install]
