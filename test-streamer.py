@@ -749,6 +749,18 @@ class StreamerTests(unittest.TestCase):
             self.assertIn('soloist 1.0 build 1', (inst / 'soloist').read_text(), 'the working copy must survive')
             self.assertFalse((Path(d) / 'tmp').exists())
 
+    def test_vban_lan_defaults(self):
+        listener = (UNITS / 'streamer-vban.socket').read_text()
+        self.assertIn('ListenDatagram=0.0.0.0:6980', listener)
+        self.assertIn('PassPacketInfo=yes', listener)
+        self.assertNotIn('BindToDevice=', listener)
+        receiver = (UNITS / 'streamer-vban.service').read_text()
+        self.assertIn('-i auto -p 6980 -s Stream1 -b pulseaudio -d dac -q 2', receiver)
+        self.assertIn('StandardInput=socket', receiver)
+        wired = (OVERLAY / 'etc/systemd/network/30-eth0.network').read_text()
+        self.assertIn('DHCP=ipv4', wired)
+        self.assertIn('RequiredForOnline=no', wired)
+
     def test_soloist_units_and_settings(self):
         sp = (UNITS / 'streamer-spotify.service').read_text()
         for key in ['ExecCondition=+/usr/libexec/streamer/spotify-engine soloist', 'User=streamer-spotify',
@@ -760,12 +772,13 @@ class StreamerTests(unittest.TestCase):
             self.assertIn(key, sp)
         self.assertLess(sp.index('soloist-update --if-missing'), sp.index('soloist-setup'))
         pa = (UNITS / 'streamer-pulse.service').read_text()
-        for key in ['ExecCondition=+/usr/libexec/streamer/spotify-engine soloist', 'User=streamer-spotify',
-                    'RuntimeDirectory=streamer-pulse', 'RuntimeDirectoryMode=0700', 'PartOf=streamer-spotify.service',
+        self.assertNotIn('spotify-engine', pa)  # VBAN works without a Spotify key
+        for key in ['User=streamer-spotify',
+                    'RuntimeDirectory=streamer-pulse', 'RuntimeDirectoryMode=0700',
                     'ExecStart=/usr/libexec/streamer/start-player pulse', 'ProtectSystem=strict']:
             self.assertIn(key, pa)
         self.assertIn('ExecCondition=/usr/libexec/streamer/spotify-engine librespot', (UNITS / 'librespot.service').read_text())
-        for unit in ['streamer-pulse', 'streamer-spotify', 'streamer-spotify-update', 'librespot']:
+        for unit in ['streamer-spotify', 'streamer-spotify-update', 'librespot']:
             self.assertIn('RequiresMountsFor=/boot', (UNITS / f'{unit}.service').read_text(), unit)   # seen in QEMU: no key otherwise
         self.assertIn('Options=size=128m,mode=0700,uid=502,gid=502', (UNITS / 'var-cache-soloist.mount').read_text())
         upd = (UNITS / 'streamer-spotify-update.service').read_text()
@@ -805,7 +818,8 @@ class StreamerTests(unittest.TestCase):
         self.assertIn('streamer-pulse streamer-spotify; do', post)
         self.assertIn('streamer-spotify-update.timer', post)
         status = (OVERLAY / 'usr/share/streamer-www/cgi-bin/status').read_text()
-        self.assertIn('librespot|pulseaudio) src=Spotify ;;', status)
+        self.assertIn('librespot) src=Spotify ;;', status)
+        self.assertIn('/run/streamer-vban/playing', status)
         self.assertIn('/run/streamer-spotify/now', status)
 
 

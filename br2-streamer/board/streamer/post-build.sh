@@ -38,6 +38,7 @@ rm -f "$T/etc/mpd.conf" "$T/etc/upmpdcli.conf"
 # Enable services
 W="$T/etc/systemd/system/multi-user.target.wants"
 mkdir -p "$W"
+ln -sf ../streamer-vban.socket "$W/streamer-vban.socket"
 # (renamed units from earlier builds)
 rm -f "$T/etc/systemd/system/bt-discoverable.service" "$W/bt-discoverable.service"
 # (Buildroot runs "systemctl preset-all" afterwards, which enables every unit from its
@@ -58,7 +59,7 @@ for u in systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-s
 done
 mkdir -p "$T/etc/systemd/system/timers.target.wants"
 ln -sf ../streamer-spotify-update.timer "$T/etc/systemd/system/timers.target.wants/streamer-spotify-update.timer"
-# PulseAudio is only for Spotify Soloist, started by streamer-pulse.service; no per-user instances
+# PulseAudio is shared by Spotify Soloist and VBAN, started by streamer-pulse.service; no per-user instances
 for u in pulseaudio.service pulseaudio.socket; do
 	[ -e "$T/usr/lib/systemd/user/$u" ] && mkdir -p "$T/etc/systemd/user" && ln -sf /dev/null "$T/etc/systemd/user/$u"
 done

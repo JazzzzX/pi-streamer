@@ -1,0 +1,6 @@
+config BR2_PACKAGE_VBAN_RECEPTOR
+	bool "vban_receptor for Streamer"
+	depends on BR2_PACKAGE_PULSEAUDIO
+	help
+	  Receive wireless PCM from any one active LAN sender.
+	  https://github.com/quiniouben/vban

@@ -131,6 +131,7 @@ function render(d) {
   else if (d.source === 'Spotify') stream = d.spotify.engine === 'soloist'
     ? spotifyStream(d.spotify, false)
     : `Configured: up to 320 kbps · Wi-Fi RX ${kbps(d.airplay.wifi_kbps)}`;
+  else if (d.source === 'VBAN') stream = 'Uncompressed PCM over LAN';
   else if (d.source === 'Bluetooth') stream = `${d.bluetooth.codec} · ${kbps(d.bluetooth.air_kbps)}`;
   else if (d.source === 'UPnP') stream = `Source ${mpdAudio(d.upnp.audio)} · ${kbps(d.upnp.kbps)}`;
   $('stream').textContent = stream;

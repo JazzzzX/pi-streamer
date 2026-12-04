@@ -47,7 +47,7 @@ case "$1" in
     exec /usr/bin/mpd --systemd /run/streamer-mpd/mpd.conf
     ;;
   pulse)
-    # Sound server for Spotify Soloist only (Soloist plays through PulseAudio or PipeWire).
+    # Shared sound server for Soloist and VBAN.
     # The phone's volume moves the DAC's own volume control ("flat volumes"), and PulseAudio lets go
     # of the DAC 1 s after Spotify pauses, so the other players can use it.
     R=/run/streamer-pulse

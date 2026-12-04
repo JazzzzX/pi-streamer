@@ -1,0 +1,11 @@
+[Unit]
+Description=Listen for VBAN on the wired and wireless LAN
+
+[Socket]
+ListenDatagram=0.0.0.0:6980
+PassPacketInfo=yes
+Accept=no
+ReceiveBuffer=128K
+
+[Install]
+WantedBy=multi-user.target

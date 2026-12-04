@@ -1,0 +1,23 @@
+[Unit]
+Description=VBAN PCM receiver (one active LAN sender)
+Requires=streamer-pulse.service
+After=streamer-pulse.service
+StartLimitIntervalSec=0
+
+[Service]
+User=streamer-spotify
+Group=streamer-spotify
+RuntimeDirectory=streamer-vban
+Environment=HOME=/run/streamer-pulse/home
+Environment=PULSE_SERVER=unix:/run/streamer-pulse/native
+Environment=PULSE_CLIENTCONFIG=/etc/streamer-pulse/client.conf
+ExecStartPre=/bin/sh -c 'for i in 1 2 3 4 5; do pactl info >/dev/null && exit 0; sleep 1; done; exit 1'
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+ExecStart=/usr/bin/vban_receptor -i auto -p 6980 -s Stream1 -b pulseaudio -d dac -q 2 -l 1
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/data -/boot -/run/streamer-spotify

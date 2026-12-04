@@ -1,0 +1,14 @@
+# Optional USB Ethernet: usable without Wi-Fi, but don't disturb an existing Wi-Fi default route.
+[Match]
+Name=eth0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+
+[DHCPv4]
+ClientIdentifier=mac
+RouteMetric=2048

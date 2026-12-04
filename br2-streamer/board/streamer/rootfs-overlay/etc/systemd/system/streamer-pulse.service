@@ -1,14 +1,9 @@
 [Unit]
-Description=PulseAudio for Spotify Soloist (Streamer)
+Description=PulseAudio for Spotify Soloist and VBAN (Streamer)
 After=sound.target
-PartOf=streamer-spotify.service
 StartLimitIntervalSec=0
-# spotify-engine reads /boot/streamer.txt: wait for /boot, or the check sees no key
-RequiresMountsFor=/boot
 
 [Service]
-# Only when streamer.txt has a spotify_key (Soloist); otherwise librespot plays Spotify directly.
-ExecCondition=+/usr/libexec/streamer/spotify-engine soloist
 User=streamer-spotify
 Group=streamer-spotify
 SupplementaryGroups=audio

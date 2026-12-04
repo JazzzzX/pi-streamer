@@ -91,7 +91,8 @@ EOF_MIX
 	fi
 fi
 case "$owner" in
-	shairport-sync) src=AirPlay ;; librespot|pulseaudio) src=Spotify ;; bluealsa-aplay) src=Bluetooth ;;
+	shairport-sync) src=AirPlay ;; librespot) src=Spotify ;; bluealsa-aplay) src=Bluetooth ;;
+	pulseaudio) if [ -f /run/streamer-vban/playing ]; then src=VBAN; else src=Spotify; fi ;;
 	mpd) src=UPnP ;;
 	'') src=Idle ;; *) src=$owner ;;
 esac
@@ -203,7 +204,7 @@ kv system; printf '{'; nval cpu_pct "$cpu"; printf ','; sval load "$l1 $l2 $l3";
 	nval mem_total_mb "$mt"; printf ','; nval temp_c "$temp"; printf ','; sval throttled "$thr"; printf ','; bval read_only $ro; printf '},'
 kv services; printf '{'
 systemctl show -p Id -p LoadState -p ActiveState \
-	nqptp shairport-sync raspotify librespot streamer-spotify streamer-pulse bluetooth bluealsa bluealsa-aplay \
+	nqptp shairport-sync raspotify librespot streamer-spotify streamer-pulse streamer-vban bluetooth bluealsa bluealsa-aplay \
 	streamer-bluealsa streamer-bluealsa-aplay bt-agent bt-select streamer-mpd streamer-upnp \
 	streamer-wifi streamer-status sshd 2>/dev/null |
 	awk -F= '/^Id=/{id=$2} /^LoadState=/{ls=$2} /^ActiveState=/{ if (ls!="not-found" && ls!="masked") { printf "%s\"%s\":\"%s\"", sep, id, $2; sep="," } }'

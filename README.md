@@ -4,7 +4,8 @@ A small network audio receiver built on a Raspberry Pi Zero 2 W. It appears on t
 network as **Streamer** and plays through a USB DAC:
 
 - **AirPlay 2** (shairport-sync 5.6.3 + nqptp)
-- **Spotify Connect** (librespot 0.8.0, up to 320 kbps)
+- **Spotify Connect** (Spotify Soloist with an optional `spotify_key`; otherwise librespot at up to 320 kbps)
+- **VBAN**: live stereo PCM from Windows or Mac over Wi-Fi or USB Ethernet
 - **Bluetooth** receiver (SBC, AAC, aptX, aptX HD, and LDAC with a USB Bluetooth dongle)
 - **Network player** (UPnP/DLNA) for apps such as BubbleUPnP: the app sends the file
   over Wi-Fi and it reaches the DAC unchanged.
@@ -13,11 +14,9 @@ network as **Streamer** and plays through a USB DAC:
 ## Quick start: download the image and flash it
 
 You don't need to build anything. A ready-made SD-card image is attached to the
-[r9 release](https://github.com/JazzzzX/pi-streamer/releases/tag/r9).
+[GitHub Releases](https://github.com/JazzzzX/pi-streamer/releases).
 
-1. Download
-   [`streamer-zero2w-r9.img.xz`](https://github.com/JazzzzX/pi-streamer/releases/download/r9/streamer-zero2w-r9.img.xz)
-   (64 MB).
+1. Download the `streamer-zero2w-…img.xz` asset. Choose r12 for VBAN. `SHA256SUMS` verifies the compressed image.
 2. Flash it to a microSD card (1 GB or larger) with
    [Raspberry Pi Imager](https://www.raspberrypi.com/software/) ("Use custom") or
    balenaEtcher. No need to unzip it; skip Imager's OS customisation.
@@ -25,15 +24,30 @@ You don't need to build anything. A ready-made SD-card image is attached to the
    your Wi-Fi name (`ssid`), password (`psk`) and `country`.
 4. Put the card in the Pi, connect the DAC to its USB data port (through a USB 2.0 hub
    if you also use a Bluetooth dongle), and power it on.
-5. After about a minute, **Streamer** shows up as an AirPlay speaker, a Spotify Connect
-   device, a Bluetooth speaker and a UPnP/DLNA player, and `http://streamer.local/`
-   shows its status.
+5. Choose **Streamer AirPlay**, **Streamer Spotify**, **Streamer Bluetooth** or
+   **Streamer UPnP** in your app. `http://streamer.local/` shows playback status.
 
-This image has been flashed and run on a real Pi Zero 2 W (see Status below).
+See Status below for the scope of hardware testing.
 
 The system is a custom [Buildroot](https://buildroot.org) image, about 160 MB of
 contents, with read-only system and boot partitions. Pairings and the Spotify login
 live on a small writable data partition.
+
+## Live VBAN audio (r12)
+
+The image includes `vban_receptor` 2.2.0 with automatic sender selection. In
+Voicemeeter on Windows or VBAN Talkie on macOS, send stereo PCM (16 or 24 bit,
+44.1 or 48 kHz) to **`streamer.local`**, **UDP 6980**, stream name **`Stream1`**.
+For wired playback, plug a supported USB Ethernet adapter into the hub; `eth0`
+gets an address by DHCP. When both interfaces are connected, the hostname may
+resolve to either one; use the Ethernet IP to force wired playback. The receiver
+uses upstream `-q 2` buffering; lower latency is not a guarantee against clicks.
+No sender IP, Spotify key or post-flash receiver installation is required.
+
+The first valid sender plays. To switch computers, **turn off the outgoing VBAN
+stream** on the first one (muting may still send packets), then allow two seconds
+for handoff. Two streams are not mixed. Only `eth0`, `wlan0` and local loopback
+packets are accepted. VBAN is not authenticated; don't forward the port from the internet.
 
 ## Hardware it was built for
 
@@ -237,7 +251,14 @@ run); those are not counted as errors, changed samples would be.
 
 ## Status
 
-**r9 (2026-11-16)** is the released image. It adds the network player (UPnP/DLNA) to
+**r12 hardware checks:** the earlier Wi-Fi test image booted on a Zero 2 W and received
+24-bit/48 kHz stereo from Voicemeeter. An ASIX AX88179A was then tested on that card
+with Ethernet DHCP and the lower `-q 2` setting. On that Pi, the receiver extracted
+from the final image was socket-activated on Ethernet and delivered 6,400 stereo
+24-bit frames byte-for-byte to a test sink. The final image has not yet had a
+separate clean-card boot test.
+
+**r9 (2026-11-16)** added the network player (UPnP/DLNA) to
 r8, which was r7 plus a fix to the reset of a UB500 that did not start.
 
 **r9 on a real Pi Zero 2 W (2026-11-17), flashed from the release file:**
